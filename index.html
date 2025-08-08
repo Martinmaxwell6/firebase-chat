@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en" >
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Modern Firebase Chat with Images & Status</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Scrollbar แบบสวย */
+    #messages::-webkit-scrollbar {
+      width: 8px;
+    }
+    #messages::-webkit-scrollbar-thumb {
+      background-color: #a78bfa; /* สีม่วง */
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen p-2 md:p-4">
+
+  <!-- Login Screen -->
+  <div id="login" class="bg-white p-6 rounded-lg shadow-lg max-w-md w-full">
+    <h1 class="text-3xl font-bold mb-6 text-center text-indigo-600">Welcome to Chat</h1>
+    <input
+      type="text"
+      id="usernameInput"
+      placeholder="Enter your username"
+      class="w-full p-3 rounded border border-gray-300 mb-4 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+      autocapitalize="off"
+      autocomplete="off"
+      autocorrect="off"
+      spellcheck="false"
+    />
+    <select
+      id="roomSelect"
+      class="w-full p-3 rounded border border-gray-300 mb-6 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+    >
+      <option value="general">General</option>
+      <option value="random">Random</option>
+      <option value="help">Help</option>
+    </select>
+    <button
+      id="loginBtn"
+      class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded shadow"
+    >
+      Join Chat
+    </button>
+  </div>
+
+  <!-- Chat Screen -->
+  <div id="chat" class="hidden flex flex-col bg-white rounded-lg shadow-lg max-w-3xl w-full h-[90vh] md:h-[80vh]">
+    <header class="flex items-center justify-between p-4 border-b border-gray-200">
+      <h2 class="text-xl font-semibold text-indigo-600">Chat Room: <span id="roomName">general</span></h2>
+      <div class="flex items-center space-x-4">
+        <div id="onlineUsers" class="text-sm text-gray-600">Online: 0</div>
+        <button
+          id="logoutBtn"
+          class="text-red-500 font-semibold hover:text-red-700"
+        >
+          Logout
+        </button>
+      </div>
+    </header>
+    <main id="messages" class="flex-grow p-4 overflow-y-auto space-y-4 bg-gray-50"></main>
+
+    <form id="msgForm" class="flex flex-col md:flex-row p-4 border-t border-gray-200 gap-2">
+      <input
+        type="text"
+        id="msgInput"
+        placeholder="Type your message..."
+        autocomplete="off"
+        class="flex-grow border border-gray-300 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+      />
+      <input
+        type="file"
+        id="imageInput"
+        accept="image/*"
+        class="hidden"
+      />
+      <button type="button" id="uploadBtn" class="bg-indigo-500 hover:bg-indigo-600 text-white rounded px-4 py-2 font-semibold">
+        📷
+      </button>
+      <button
+        type="submit"
+        id="sendBtn"
+        class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-6 rounded"
+      >
+        Send
+      </button>
+    </form>
+  </div>
+
+  <!-- Firebase SDK -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
+
+  <script>
+    // ใส่ config Firebase ของคุณตรงนี้
+const firebaseConfig = {
+  apiKey: "AIzaSyDN90rFQrbYwUhPiJjuclloN-O_J4yaVCA",
+  authDomain: "tt12-b06ef.firebaseapp.com",
+  databaseURL: "https://tt12-b06ef-default-rtdb.firebaseio.com",
+  projectId: "tt12-b06ef",
+  storageBucket: "tt12-b06ef.appspot.com",
+  messagingSenderId: "70557605262",
+  appId: "1:70557605262:web:e141af7084f400511898df",
+};
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+    const storage = firebase.storage();
+
+    // UI Elements
+    const loginDiv = document.getElementById('login');
+    const chatDiv = document.getElementById('chat');
+    const usernameInput = document.getElementById('usernameInput');
+    const loginBtn = document.getElementById('loginBtn');
+    const logoutBtn = document.getElementById('logoutBtn');
+    const roomSelect = document.getElementById('roomSelect');
+    const roomNameSpan = document.getElementById('roomName');
+    const messagesDiv = document.getElementById('messages');
+    const msgForm = document.getElementById('msgForm');
+    const msgInput = document.getElementById('msgInput');
+    const uploadBtn = document.getElementById('uploadBtn');
+    const imageInput = document.getElementById('imageInput');
+    const onlineUsersDiv = document.getElementById('onlineUsers');
+
+    let username = null;
+    let currentRoom = 'general';
+    let messagesRef = null;
+    let onlineUsersRef = null;
+    let presenceRef = null;
+
+    // เพิ่มข้อความใน UI
+    function addMessage({ username: user, text, imageUrl, timestamp }) {
+      const msgDiv = document.createElement('div');
+      msgDiv.classList.add('bg-white', 'rounded', 'p-3', 'shadow', 'max-w-xl', 'break-words', 'relative');
+
+      // แปลง timestamp เป็นเวลาอ่านง่าย
+      const timeString = timestamp ? new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+
+      let content = `<span class="font-semibold text-indigo-600">${user}</span>`;
+      if(timeString) content += ` <span class="text-xs text-gray-400 ml-2">${timeString}</span>`;
+      content += ':<br/>';
+
+      if(imageUrl) {
+        content += `<img src="${imageUrl}" alt="image" class="max-w-full rounded mt-2 mb-1"/>`;
+      }
+      if(text) {
+        content += `<span>${text}</span>`;
+      }
+      msgDiv.innerHTML = content;
+      messagesDiv.appendChild(msgDiv);
+      messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+
+    // เคลียร์ข้อความใน UI
+    function clearMessages() {
+      messagesDiv.innerHTML = '';
+    }
+
+    // อัพเดตสถานะออนไลน์
+    function updateOnlineUsers(count) {
+      onlineUsersDiv.textContent = `Online: ${count}`;
+    }
+
+    // เข้าห้องแชท
+    function joinRoom(room) {
+      currentRoom = room;
+      roomNameSpan.textContent = room;
+      clearMessages();
+
+      // ปิด listener เดิมถ้ามี
+      if (messagesRef) messagesRef.off();
+      if (onlineUsersRef) onlineUsersRef.off();
+      if (presenceRef) presenceRef.off();
+
+      // อ้างอิงข้อความและสถานะออนไลน์ห้องนี้
+      messagesRef = db.ref('chatrooms/' + currentRoom + '/messages');
+      onlineUsersRef = db.ref('chatrooms/' + currentRoom + '/onlineUsers');
+
+      // โหลดข้อความย้อนหลัง + ฟัง realtime
+      messagesRef.limitToLast(100).on('child_added', snapshot => {
+        const msg = snapshot.val();
+        addMessage(msg);
+      });
+
+      // ฟังการเปลี่ยนแปลงสถานะออนไลน์
+      onlineUsersRef.on('value', snapshot => {
+        const users = snapshot.val() || {};
+        const count = Object.keys(users).length;
+        updateOnlineUsers(count);
+      });
+
+      // สร้าง presence
+      presenceRef = onlineUsersRef.child(username);
+      presenceRef.set(true);
+      presenceRef.onDisconnect().remove();
+    }
+
+    // Login
+    loginBtn.onclick = () => {
+      const name = usernameInput.value.trim();
+      if (!name) {
+        alert('Please enter a username');
+        return;
+      }
+      username = name;
+      loginDiv.classList.add('hidden');
+      chatDiv.classList.remove('hidden');
+      joinRoom(roomSelect.value);
+    };
+
+    // เปลี่ยนห้อง
+    roomSelect.onchange = () => {
+      if (!username) return;
+      joinRoom(roomSelect.value);
+    };
+
+    // ส่งข้อความ
+    msgForm.onsubmit = e => {
+      e.preventDefault();
+      const text = msgInput.value.trim();
+      if (!text) return;
+
+      const newMsgRef = db.ref('chatrooms/' + currentRoom + '/messages').push();
+      newMsgRef.set({
+        username,
+        text,
+        timestamp: Date.now()
+      });
+      msgInput.value = '';
+    };
+
+    // อัพโหลดรูปภาพ
+    uploadBtn.onclick = () => {
+      imageInput.click();
+    };
+
+    imageInput.onchange = async () => {
+      if (imageInput.files.length === 0) return;
+
+      const file = imageInput.files[0];
+      const storageRef = storage.ref(`chatrooms/${currentRoom}/${Date.now()}_${file.name}`);
+
+      // อัพโหลดไฟล์
+      const uploadTask = storageRef.put(file);
+
+      uploadTask.on('state_changed',
+        null,
+        (error) => alert('Upload failed: ' + error),
+        async () => {
+          const downloadURL = await uploadTask.snapshot.ref.getDownloadURL();
+          const newMsgRef = db.ref('chatrooms/' + currentRoom + '/messages').push();
+          newMsgRef.set({
+            username,
+            imageUrl: downloadURL,
+            timestamp: Date.now()
+          });
+        }
+      );
+
+      // รีเซ็ต input
+      imageInput.value = '';
+    };
+
+    // Logout
+    logoutBtn.onclick = () => {
+      username = null;
+      if (messagesRef) messagesRef.off();
+      if (onlineUsersRef) onlineUsersRef.off();
+      if (presenceRef) presenceRef.remove();
+
+      chatDiv.classList.add('hidden');
+      loginDiv.classList.remove('hidden');
+      usernameInput.value = '';
+      clearMessages();
+      updateOnlineUsers(0);
+    };
+
+  </script>
+</body>
+</html>
